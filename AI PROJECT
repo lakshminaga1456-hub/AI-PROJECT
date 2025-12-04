@@ -1,0 +1,310 @@
+/*
+FocusMeter - Single-file React app (App.jsx)
+Features:
+- Focus session timer with start/pause/reset
+- Focus meter gauge (SVG) showing progress
+- Alarm sound (selectable) and simple sound effects
+- Mini quiz game (one sample question set)
+- Relaxation (guided breathing) screen
+- Daily streak tracking via localStorage
+
+Usage:
+- This file is a single React component. Use in a create-react-app or Vite project.
+- Tailwind CSS classes are used for styling. If you don't use Tailwind, replace classes with your own CSS.
+- Put the sound files into `public/sounds/` or use remote URLs.
+
+Notes:
+- This is a starter implementation. You can split into components and add more styling or assets.
+*/
+
+import React, { useEffect, useRef, useState } from 'react';
+
+// Sample quiz questions (small set)
+const SAMPLE_QUIZ = [
+  { q: 'What helps you focus best?', options: ['Phone', 'Short Pomodoro', 'Loud music'], a: 1 },
+  { q: 'How long is a classic Pomodoro?', options: ['25 minutes', '10 minutes', '40 minutes'], a: 0 },
+  { q: 'Which action reduces stress?', options: ['Breathing', 'Scrolling', 'Procrastination'], a: 0 },
+];
+
+export default function App() {
+  // Timer state
+  const [minutes, setMinutes] = useState(25);
+  const [seconds, setSeconds] = useState(0);
+  const [running, setRunning] = useState(false);
+  const timerRef = useRef(null);
+
+  // Session progress
+  const totalSecondsRef = useRef(minutes * 60);
+  const [progress, setProgress] = useState(0); // 0..1
+
+  // Alarm and sounds
+  const [alarmUrl, setAlarmUrl] = useState('/sounds/alarm1.mp3');
+  const alarmRef = useRef(null);
+
+  // Quiz
+  const [quizIndex, setQuizIndex] = useState(0);
+  const [quizScore, setQuizScore] = useState(0);
+  const [showQuizResult, setShowQuizResult] = useState(false);
+
+  // Relaxation breathing
+  const [breathing, setBreathing] = useState(false);
+
+  // Daily streak
+  const [streak, setStreak] = useState(0);
+
+  // UI tabs
+  const [tab, setTab] = useState('focus'); // focus, quiz, relax, stats, settings
+
+  useEffect(() => {
+    // Load streak
+    const s = parseInt(localStorage.getItem('focus_streak') || '0', 10);
+    setStreak(s);
+  }, []);
+
+  useEffect(() => {
+    totalSecondsRef.current = minutes * 60 + seconds;
+    updateProgressFromRemaining(totalSecondsRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [minutes]);
+
+  useEffect(() => {
+    alarmRef.current = new Audio(alarmUrl);
+  }, [alarmUrl]);
+
+  function startTimer() {
+    if (running) return;
+    setRunning(true);
+    timerRef.current = setInterval(() => {
+      setSeconds(prev => {
+        if (prev > 0) return prev - 1;
+        setMinutes(m => {
+          if (m === 0) {
+            // finished
+            clearInterval(timerRef.current);
+            setRunning(false);
+            onSessionComplete();
+            return 0;
+          }
+          return m - 1;
+        });
+        return 59;
+      });
+    }, 1000);
+  }
+
+  function pauseTimer() {
+    clearInterval(timerRef.current);
+    setRunning(false);
+  }
+
+  function resetTimer(defaultMinutes = 25) {
+    clearInterval(timerRef.current);
+    setRunning(false);
+    setMinutes(defaultMinutes);
+    setSeconds(0);
+    totalSecondsRef.current = defaultMinutes * 60;
+    setProgress(0);
+  }
+
+  useEffect(() => {
+    // update totalSecondsRef when seconds changes
+    const remaining = minutes * 60 + seconds;
+    updateProgressFromRemaining(remaining);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [minutes, seconds]);
+
+  function updateProgressFromRemaining(remaining) {
+    const total = totalSecondsRef.current || (25 * 60);
+    const p = Math.max(0, Math.min(1, 1 - remaining / total));
+    setProgress(p);
+  }
+
+  function onSessionComplete() {
+    // play alarm
+    if (alarmRef.current) {
+      alarmRef.current.play().catch(() => {});
+    }
+    // update streak if session was > 10 minutes
+    const total = totalSecondsRef.current || 25 * 60;
+    if (total >= 10 * 60) {
+      const todayKey = new Date().toDateString();
+      const lastDay = localStorage.getItem('focus_last_day');
+      if (lastDay !== todayKey) {
+        const newStreak = (parseInt(localStorage.getItem('focus_streak') || '0', 10) || 0) + 1;
+        localStorage.setItem('focus_streak', String(newStreak));
+        localStorage.setItem('focus_last_day', todayKey);
+        setStreak(newStreak);
+      }
+    }
+  }
+
+  // Quiz logic
+  function answerQuiz(i) {
+    if (i === SAMPLE_QUIZ[quizIndex].a) {
+      setQuizScore(s => s + 1);
+    }
+    if (quizIndex + 1 < SAMPLE_QUIZ.length) {
+      setQuizIndex(quizIndex + 1);
+    } else {
+      setShowQuizResult(true);
+    }
+  }
+
+  function restartQuiz() {
+    setQuizIndex(0);
+    setQuizScore(0);
+    setShowQuizResult(false);
+  }
+
+  // Simple SVG gauge
+  function Gauge({ value /* 0..1 */ }) {
+    const angle = 180 * value - 90; // -90..90
+    // arc
+    const radius = 60;
+    const cx = 70;
+    const cy = 70;
+    const start = polarToCartesian(cx, cy, radius, 180);
+    const end = polarToCartesian(cx, cy, radius, 180 - 180 * value);
+    const largeArcFlag = value > 0.5 ? 1 : 0;
+    const d = `M ${cx - radius} ${cy} A ${radius} ${radius} 0 ${largeArcFlag} 1 ${end.x} ${end.y}`;
+
+    return (
+      <svg viewBox="0 0 140 80" width="220" height="120" className="mx-auto block">
+        <path d={`M ${cx - radius} ${cy} A ${radius} ${radius} 0 1 0 ${cx + radius} ${cy}`} stroke="#e5e7eb" strokeWidth="12" fill="none" strokeLinecap="round" />
+        <path d={d} stroke="#0ea5a4" strokeWidth="12" fill="none" strokeLinecap="round" />
+        <circle cx={cx} cy={cy} r="3" fill="#374151" />
+        <g transform={`translate(${cx}, ${cy}) rotate(${angle})`}>
+          <rect x="-2" y="-50" width="4" height="40" rx="2" fill="#075985" />
+        </g>
+      </svg>
+    );
+  }
+
+  function polarToCartesian(cx, cy, r, deg) {
+    const rad = (deg * Math.PI) / 180.0;
+    return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-6 font-sans">
+      <div className="max-w-3xl mx-auto bg-white rounded-2xl shadow-md p-6">
+        <header className="flex items-center justify-between mb-6">
+          <h1 className="text-2xl font-semibold">Focus Meter</h1>
+          <div className="text-sm text-gray-600">Streak: <strong className="text-teal-600">{streak} 🔥</strong></div>
+        </header>
+
+        <nav className="flex gap-2 mb-4">
+          {['focus', 'quiz', 'relax', 'stats', 'settings'].map(t => (
+            <button key={t} onClick={() => setTab(t)} className={`px-3 py-1 rounded ${tab===t? 'bg-teal-500 text-white' : 'bg-gray-100'}`}>{t}</button>
+          ))}
+        </nav>
+
+        {tab === 'focus' && (
+          <section>
+            <div className="text-center">
+              <Gauge value={progress} />
+              <div className="text-4xl font-mono my-2">{String(minutes).padStart(2,'0')}:{String(seconds).padStart(2,'0')}</div>
+              <div className="space-x-2">
+                {!running ? (
+                  <button onClick={startTimer} className="px-4 py-2 rounded bg-teal-600 text-white">Start</button>
+                ) : (
+                  <button onClick={pauseTimer} className="px-4 py-2 rounded bg-amber-500 text-white">Pause</button>
+                )}
+                <button onClick={() => resetTimer(25)} className="px-4 py-2 rounded bg-gray-200">Reset 25</button>
+                <button onClick={() => resetTimer(5)} className="px-4 py-2 rounded bg-gray-200">Reset 5</button>
+              </div>
+
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <label className="block">
+                  <div className="text-sm text-gray-600">Minutes</div>
+                  <input type="number" value={minutes} onChange={e => setMinutes(Math.max(0, parseInt(e.target.value||0,10)))} className="w-full border rounded px-2 py-1" />
+                </label>
+                <label className="block">
+                  <div className="text-sm text-gray-600">Alarm</div>
+                  <select value={alarmUrl} onChange={e=>setAlarmUrl(e.target.value)} className="w-full border rounded px-2 py-1">
+                    <option value="/sounds/alarm1.mp3">Beep</option>
+                    <option value="/sounds/alarm2.mp3">Chime</option>
+                    <option value="/sounds/alarm3.mp3">Bell</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="mt-4 text-sm text-gray-500">Tip: Use a focus session of at least 10 minutes to count toward streaks.</div>
+            </div>
+          </section>
+        )}
+
+        {tab === 'quiz' && (
+          <section>
+            <h2 className="text-lg font-medium mb-2">Quick Focus Quiz</h2>
+            {!showQuizResult ? (
+              <div className="bg-gray-50 p-4 rounded">
+                <div className="mb-3 font-semibold">Q{quizIndex+1}. {SAMPLE_QUIZ[quizIndex].q}</div>
+                <div className="grid gap-2">
+                  {SAMPLE_QUIZ[quizIndex].options.map((opt, i) => (
+                    <button key={i} onClick={() => answerQuiz(i)} className="text-left p-2 rounded bg-white border">{opt}</button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 bg-green-50 rounded">
+                <div className="text-lg font-semibold">Results</div>
+                <div className="my-2">Score: {quizScore} / {SAMPLE_QUIZ.length}</div>
+                <div className="space-x-2">
+                  <button onClick={restartQuiz} className="px-3 py-1 rounded bg-teal-500 text-white">Retry</button>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {tab === 'relax' && (
+          <section>
+            <h2 className="text-lg font-medium mb-2">Relaxation - Guided Breathing</h2>
+            <div className="bg-blue-50 p-4 rounded text-center">
+              <div className={`mx-auto my-4 w-40 h-40 rounded-full flex items-center justify-center ${breathing ? 'animate-pulse' : ''}`}>
+                <div className={`w-32 h-32 rounded-full bg-teal-200/60 flex items-center justify-center`}>{breathing ? 'Breathe' : 'Ready'}</div>
+              </div>
+              <div className="space-x-2">
+                <button onClick={()=>setBreathing(true)} className="px-3 py-1 rounded bg-sky-500 text-white">Start</button>
+                <button onClick={()=>setBreathing(false)} className="px-3 py-1 rounded bg-gray-200">Stop</button>
+              </div>
+              <div className="mt-3 text-sm text-gray-600">Inhale for 4s — Hold 2s — Exhale 6s. Repeat.</div>
+            </div>
+          </section>
+        )}
+
+        {tab === 'stats' && (
+          <section>
+            <h2 className="text-lg font-medium mb-2">Statistics</h2>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="bg-white p-3 rounded shadow-sm">
+                <div className="text-sm text-gray-500">Current Streak</div>
+                <div className="text-2xl font-bold">{streak} days</div>
+              </div>
+              <div className="bg-white p-3 rounded shadow-sm">
+                <div className="text-sm text-gray-500">Sessions Completed</div>
+                <div className="text-2xl font-bold">{parseInt(localStorage.getItem('focus_sessions')||'0',10)}</div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {tab === 'settings' && (
+          <section>
+            <h2 className="text-lg font-medium mb-2">Settings</h2>
+            <div className="bg-white p-4 rounded">
+              <button onClick={()=>{localStorage.removeItem('focus_streak'); setStreak(0);}} className="px-3 py-1 rounded bg-red-500 text-white">Reset Streak</button>
+              <div className="mt-3 text-sm text-gray-500">Sound files: place .mp3 in public/sounds/ and pick here.</div>
+            </div>
+          </section>
+        )}
+
+      </div>
+
+      <footer className="max-w-3xl mx-auto text-center mt-6 text-gray-500 text-sm">
+        Built with ❤️ — Focus Meter Starter
+      </footer>
+    </div>
+  );
+}
